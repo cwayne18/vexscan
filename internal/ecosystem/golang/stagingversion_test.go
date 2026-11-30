@@ -115,7 +115,7 @@ func TestDepVersion(t *testing.T) {
 	// has the fix.
 	ver, from, why = p.depVersion("github.com/rancher/rke2", "v1.37.3+rke2r1",
 		"github.com/containerd/containerd/v2", "v2.3.7-k3s1+dirty")
-	if ver != "v2.3.7+k3s1.dirty" || from.origin != originDepK3sVersion || why != "" {
+	if ver != "v2.3.7+k3s1.dirty" || from.origin != originK3sBuildVersion || why != "" {
 		t.Errorf("k3s dependency = (%q, %q, %q), want v2.3.7+k3s1.dirty recovered", ver, from.origin, why)
 	}
 
@@ -137,6 +137,28 @@ func TestDepVersion(t *testing.T) {
 	}
 	if !strings.Contains(why, "example.com/vendored") || !strings.Contains(why, "(devel)") {
 		t.Errorf("uncomparable detail does not say what could not be compared: %s", why)
+	}
+}
+
+// TestMainModuleVersionK3sBuildSuffix covers the case the dependency-only fix
+// missed: github.com/k3s-io/containerd's own binary is built straight from its
+// fork, so "v2.3.7-k3s1" lands as Main.Version directly -- a real, non-"(devel)"
+// version -- rather than as a dependency's. mainModuleVersion's early return
+// for a real version used to hand that straight back unread, which is exactly
+// what let the false positive this guards against ship in the first place.
+func TestMainModuleVersionK3sBuildSuffix(t *testing.T) {
+	p := &Plugin{}
+
+	ver, from := p.mainModuleVersion("github.com/containerd/containerd/v2", "v2.3.7-k3s1+dirty",
+		binscan.Binary{}, true)
+	if ver != "v2.3.7+k3s1.dirty" || from.origin != originK3sBuildVersion {
+		t.Errorf("k3s main module = (%q, %q), want v2.3.7+k3s1.dirty recovered", ver, from.origin)
+	}
+
+	// An ordinary real version is still passed through untouched.
+	ver, from = p.mainModuleVersion("github.com/spf13/cobra", "v1.8.1", binscan.Binary{}, true)
+	if ver != "v1.8.1" || from.origin != "" {
+		t.Errorf("ordinary main module = (%q, %q), want it untouched", ver, from.origin)
 	}
 }
 
