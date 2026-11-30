@@ -130,6 +130,54 @@ func TestNormalizeTagVersion(t *testing.T) {
 	}
 }
 
+// The case normalizeDepVersion exists for: github.com/k3s-io/containerd tags
+// its fork of containerd 2.3.7 "v2.3.7-k3s1", and a dependency's build-info
+// version is read straight from that tag with none of the main module's
+// image-tag rewrite applied to it. Unlike dockerK3sSuffix and
+// projectBuildSuffix above, which both key off a Docker tag or an
+// already-normalized main-module version, this reads the dependency's own
+// semver prerelease directly.
+func TestNormalizeDepVersion(t *testing.T) {
+	// Guard the fixture before asserting the fix: if the raw tag ever stops
+	// sorting below v2.3.7, this test is no longer reproducing the bug.
+	if semver.Compare("v2.3.7-k3s1", "v2.3.7") >= 0 {
+		t.Fatal("fixture no longer reproduces the bug: v2.3.7-k3s1 must sort below v2.3.7")
+	}
+
+	tests := []struct {
+		v, want string
+		wantOK  bool
+	}{
+		// The fork's own tag, bare and with Go's "+dirty" VCS marker folded in
+		// rather than dropped.
+		{"v2.3.7-k3s1", "v2.3.7+k3s1", true},
+		{"v2.3.7-k3s1+dirty", "v2.3.7+k3s1.dirty", true},
+		{"v1.31.5-rke2r1", "v1.31.5+rke2r1", true},
+		{"v1.31.5-rke2r1+dirty", "v1.31.5+rke2r1.dirty", true},
+		// An ordinary prerelease is left alone. Sorting below the release it
+		// precedes is correct for a real release candidate, and over-reporting
+		// is the direction this tool is allowed to be wrong in.
+		{"v1.2.3-rc1", "v1.2.3-rc1", false},
+		{"v1.2.3-beta.2+dirty", "v1.2.3-beta.2+dirty", false},
+		// No prerelease at all: nothing to rewrite.
+		{"v1.2.3", "v1.2.3", false},
+		{"v1.2.3+dirty", "v1.2.3+dirty", false},
+	}
+	for _, tt := range tests {
+		got, ok := normalizeDepVersion(tt.v)
+		if got != tt.want || ok != tt.wantOK {
+			t.Errorf("normalizeDepVersion(%q) = (%q, %v), want (%q, %v)", tt.v, got, ok, tt.want, tt.wantOK)
+		}
+	}
+
+	// The ordering is the fix, not the spelling: build metadata is ignored in
+	// precedence, so the rewritten version now compares equal to the release
+	// the fork was cut from and a fix landed there no longer matches it.
+	if got, _ := normalizeDepVersion("v2.3.7-k3s1+dirty"); semver.Compare(got, "v2.3.7") != 0 {
+		t.Errorf("semver.Compare(%q, v2.3.7) = %d, want 0", got, semver.Compare(got, "v2.3.7"))
+	}
+}
+
 // The fence on dockerRelSuffix, stated as its consequence rather than its
 // spelling. A bare numeric suffix is ambiguous -- a packaging release to one
 // project, a first prerelease to another -- so it is left alone and keeps

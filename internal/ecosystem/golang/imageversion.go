@@ -146,6 +146,53 @@ func moduleName(modulePath string) string {
 // those projects' own.
 var projectBuildSuffix = regexp.MustCompile(`\+(k3s\d+|rke2r?\d+)$`)
 
+// depK3sPrerelease matches a k3s/rke2 build marker when it is the *entire*
+// semver prerelease segment of a dependency's own tagged version -- as opposed
+// to a Docker tag, which dockerK3sSuffix handles, or an already-normalized
+// main-module version, which projectBuildSuffix handles.
+//
+// A dependency's Version in build info is read straight from the module's own
+// git tag, and both k3s and rke2 fork their dependencies the same way they
+// version themselves: github.com/k3s-io/containerd tags its fork of
+// containerd 2.3.7 as "v2.3.7-k3s1". Plain semver reads that dash-delimited
+// suffix as a *prerelease*, which sorts BELOW the release it was cut from:
+// "v2.3.7-k3s1" < "v2.3.7". So a fix landed in upstream containerd 2.3.7 keeps
+// matching a k3s/rke2 build that already contains it -- the same
+// below-the-fix-version illusion dockerK3sSuffix exists to correct for the
+// main module's own image tag, one layer down in the dependency graph.
+//
+// Anchored to the whole prerelease, not a suffix of it: this only ever reads a
+// dependency's own tag, which carries nothing else in that position, unlike a
+// Docker tag that can carry other decoration ahead of the build suffix.
+var depK3sPrerelease = regexp.MustCompile(`^-(k3s\d+|rke2r?\d+)$`)
+
+// normalizeDepVersion rewrites a dependency version whose semver prerelease is
+// exactly a k3s/rke2 build marker into one that carries the same marker as
+// build metadata instead, so it compares equal to the release it was cut from
+// rather than below it. It returns v unchanged, ok false, when the prerelease
+// is not exactly that marker -- an ordinary prerelease like "-rc1" is left
+// exactly as it reads, because there is nothing wrong with sorting a release
+// candidate below the release it precedes.
+//
+// Go's own "+dirty" VCS marker (see buildinfo.go) can already sit in build
+// metadata on the same version, stamped there because the tree the dependency
+// was vendored from had uncommitted changes. The rewrite folds the two
+// together rather than overwriting, so "v2.3.7-k3s1+dirty" becomes
+// "v2.3.7+k3s1.dirty" and both markers survive.
+func normalizeDepVersion(v string) (string, bool) {
+	pre := semver.Prerelease(v)
+	if !depK3sPrerelease.MatchString(pre) {
+		return v, false
+	}
+	build := semver.Build(v)
+	base := strings.TrimSuffix(v, pre+build)
+	marker := strings.TrimPrefix(pre, "-")
+	if build != "" {
+		marker += "." + strings.TrimPrefix(build, "+")
+	}
+	return base + "+" + marker, true
+}
+
 // tagAuthority reports why an image tag may be read as this main module's own
 // version, and "" when it may not be.
 //

@@ -317,6 +317,15 @@ func (p *Plugin) mainModuleVersion(modulePath, rawVersion string, bin binscan.Bi
 	}
 }
 
+// originDepK3sVersion marks a finding whose dependency version was rewritten
+// from a k3s/rke2 build suffix OSV would otherwise read as a semver
+// prerelease -- see normalizeDepVersion. A distinct origin from the other
+// recoveries because it is a distinct claim: this is not a guess or a
+// convention applied to fill in a missing version, it is the version build
+// info already stated, respelled so its own precedence rule reads it the way
+// the project that cut it intends.
+const originDepK3sVersion = "dep-k3s-build-version"
+
 // depVersion resolves the version to report for one of a binary's *dependency*
 // modules, given the resolved version of the binary's own main module.
 //
@@ -327,6 +336,16 @@ func (p *Plugin) mainModuleVersion(modulePath, rawVersion string, bin binscan.Bi
 // a checkout, with none of the recoveries pointed at it. See stagingversion.go
 // for what that costs on a Kubernetes image.
 //
+// A real version can still need correcting rather than recovering. k3s and
+// rke2 fork their own dependencies -- github.com/k3s-io/containerd tags its
+// fork of containerd 2.3.7 "v2.3.7-k3s1" -- the same build suffix
+// mainModuleVersion's image-tag recovery already treats as build metadata
+// rather than a semver prerelease for the main module's own tag. A
+// dependency's build-info version is read from that same tag directly, with
+// none of this rewrite applied, so it sorts BELOW the release it was cut from
+// and a fix landed in that release keeps matching the fork that already has
+// it. See normalizeDepVersion.
+//
 // Exactly one of the two accounts comes back set, and they are opposites.
 // `from` means a comparable version was recovered and says where it came from.
 // `uncomparable` means none could be, and says what that leaves unanswered --
@@ -335,6 +354,14 @@ func (p *Plugin) mainModuleVersion(modulePath, rawVersion string, bin binscan.Bi
 // nothing could decide into a module with nothing against it.
 func (p *Plugin) depVersion(mainPath, mainVersion, depPath, depVersion string) (version string, from inference, uncomparable string) {
 	if !isDevelVersion(depVersion) {
+		if v, ok := normalizeDepVersion(depVersion); ok {
+			return v, inference{
+				origin: originDepK3sVersion,
+				detail: fmt.Sprintf("build info reports %s for %s; its own build suffix reads as a semver "+
+					"prerelease, which sorts below the release it was cut from, so it is read as build "+
+					"metadata instead: %s", depVersion, depPath, v),
+			}, ""
+		}
 		return depVersion, inference{}, ""
 	}
 	if v, from := stagingModuleVersion(mainPath, mainVersion, depPath, depVersion); v != "" {
