@@ -97,14 +97,26 @@ func TestStagingModuleVersionRefusals(t *testing.T) {
 }
 
 // depVersion is the whole contract in one place: a real version passes through
-// untouched, a staging module is recovered, and anything else is kept and
-// flagged rather than dropped.
+// untouched, a k3s/rke2 build suffix is respelled rather than passed through,
+// a staging module is recovered, and anything else is kept and flagged rather
+// than dropped.
 func TestDepVersion(t *testing.T) {
 	p := &Plugin{}
 
 	ver, from, why := p.depVersion(kubernetesModule, "v1.36.4", "github.com/spf13/cobra", "v1.8.1")
 	if ver != "v1.8.1" || from.origin != "" || why != "" {
 		t.Errorf("ordinary dependency = (%q, %q, %q), want it untouched", ver, from.origin, why)
+	}
+
+	// github.com/k3s-io/containerd forks containerd and tags its releases
+	// "v2.3.7-k3s1", which build info reports verbatim for the replaced
+	// dependency. Left alone that sorts below the containerd release it was
+	// cut from, so an advisory fixed there still matches a build that already
+	// has the fix.
+	ver, from, why = p.depVersion("github.com/rancher/rke2", "v1.37.3+rke2r1",
+		"github.com/containerd/containerd/v2", "v2.3.7-k3s1+dirty")
+	if ver != "v2.3.7+k3s1.dirty" || from.origin != originDepK3sVersion || why != "" {
+		t.Errorf("k3s dependency = (%q, %q, %q), want v2.3.7+k3s1.dirty recovered", ver, from.origin, why)
 	}
 
 	ver, from, why = p.depVersion(kubernetesModule, "v1.36.4+dirty", "k8s.io/apimachinery", "(devel)")
